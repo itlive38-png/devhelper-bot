@@ -119,8 +119,8 @@ class AIService:
         try:
             try:
                 resp = await call(with_thinking=True)
-            except errors.ClientError as exc:
-                if exc.code == 400 and "think" in str(exc).lower():
+            except errors.APIError as exc:
+                if getattr(exc, "code", 0) == 400 and "think" in str(exc).lower():
                     resp = await call(with_thinking=False)  # model thinking_level ni qo'llamaydi
                 else:
                     raise
