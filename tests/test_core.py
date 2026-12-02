@@ -170,3 +170,18 @@ def test_ai_provider_selection():
     assert Config(**both).ai_provider == "gemini"
     assert Config(**both, ai_provider_raw="anthropic").ai_provider == "anthropic"
     assert Config(bot_token="x", anthropic_api_key="a", ai_provider_raw="gemini").ai_provider == "anthropic"
+
+
+def test_placeholder_values_are_ignored(monkeypatch):
+    from app.config import load_config
+
+    monkeypatch.setenv("BOT_TOKEN", "123:abc")
+    monkeypatch.setenv("GEMINI_API_KEY", "BU_YERGA_KIRITING")
+    monkeypatch.setenv("ADMIN_IDS", "BU_YERGA_KIRITING")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    cfg = load_config()
+    assert cfg.gemini_api_key == "" and cfg.admin_ids == [] and not cfg.ai_available
+
+    monkeypatch.setenv("BOT_TOKEN", "BU_YERGA_KIRITING")
+    with pytest.raises(RuntimeError):
+        load_config()

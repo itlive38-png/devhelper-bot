@@ -12,6 +12,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+PLACEHOLDER = "BU_YERGA_KIRITING"
+
+
+def _env(name: str, default: str = "") -> str:
+    """O'zgaruvchini o'qiydi. 'BU_YERGA_KIRITING' kabi to'ldirilmagan qiymat bo'sh hisoblanadi."""
+    value = (os.getenv(name) or default).strip()
+    return "" if PLACEHOLDER in value.upper() else value
+
+
 def _int_list(raw: str) -> list[int]:
     result: list[int] = []
     for part in raw.replace(" ", "").split(","):
@@ -66,20 +75,23 @@ class Config:
 
 
 def load_config() -> Config:
-    token = os.getenv("BOT_TOKEN", "").strip()
+    token = _env("BOT_TOKEN")
     if not token:
-        raise RuntimeError("BOT_TOKEN .env faylida ko'rsatilmagan")
+        raise RuntimeError(
+            "BOT_TOKEN kiritilmagan. Railway -> Variables bo'limida BOT_TOKEN qiymatini "
+            "@BotFather bergan token bilan almashtiring."
+        )
 
     db_path = os.getenv("DB_PATH", "").strip()
     return Config(
         bot_token=token,
-        admin_ids=_int_list(os.getenv("ADMIN_IDS", "")),
+        admin_ids=_int_list(_env("ADMIN_IDS")),
         db_path=Path(db_path) if db_path else BASE_DIR / "data" / "bot.db",
-        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
+        anthropic_api_key=_env("ANTHROPIC_API_KEY"),
         ai_model=os.getenv("AI_MODEL", "claude-haiku-5-5").strip(),
         ai_max_tokens=int(os.getenv("AI_MAX_TOKENS", "1500")),
         ai_history_size=int(os.getenv("AI_HISTORY_SIZE", "6")),
-        gemini_api_key=(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip(),
+        gemini_api_key=_env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY"),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-latest").strip(),
         ai_provider_raw=os.getenv("AI_PROVIDER", "auto").strip(),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
