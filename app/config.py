@@ -1,0 +1,67 @@
+"""Bot sozlamalari. Barcha maxfiy qiymatlar .env faylidan o'qiladi."""
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def _int_list(raw: str) -> list[int]:
+    result: list[int] = []
+    for part in raw.replace(" ", "").split(","):
+        if part.lstrip("-").isdigit():
+            result.append(int(part))
+    return result
+
+
+@dataclass(frozen=True)
+class Config:
+    bot_token: str
+    admin_ids: list[int] = field(default_factory=list)
+    db_path: Path = BASE_DIR / "data" / "bot.db"
+
+    anthropic_api_key: str = ""
+    ai_model: str = "claude-haiku-5-5"
+    ai_max_tokens: int = 1500
+    ai_history_size: int = 6  # nechta oldingi xabar eslab qolinadi
+
+    log_level: str = "INFO"
+
+    # Webhook rejimi: manzil berilsa (Render buni RENDER_EXTERNAL_URL orqali o'zi beradi)
+    webhook_base: str = ""
+    port: int = 8080
+
+    @property
+    def ai_available(self) -> bool:
+        return bool(self.anthropic_api_key)
+
+    @property
+    def webhook_secret(self) -> str:
+        """Telegram so'rovlarini tekshirish uchun maxfiy kalit (tokendan hosil qilinadi)."""
+        return hashlib.sha256(f"webhook:{self.bot_token}".encode()).hexdigest()[:48]
+
+
+def load_config() -> Config:
+    token = os.getenv("BOT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("BOT_TOKEN .env faylida ko'rsatilmagan")
+
+    db_path = os.getenv("DB_PATH", "").strip()
+    return Config(
+        bot_token=token,
+        admin_ids=_int_list(os.getenv("ADMIN_IDS", "")),
+        db_path=Path(db_path) if db_path else BASE_DIR / "data" / "bot.db",
+        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
+        ai_model=os.getenv("AI_MODEL", "claude-haiku-5-5").strip(),
+        ai_max_tokens=int(os.getenv("AI_MAX_TOKENS", "1500")),
+        ai_history_size=int(os.getenv("AI_HISTORY_SIZE", "6")),
+        log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        webhook_base=(os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip(),
+        port=int(os.getenv("PORT", "8080")),
+    )
