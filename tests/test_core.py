@@ -157,3 +157,16 @@ def test_excel_roundtrip(repos):
     res = import_prices(buf.getvalue())
     assert any(r.brand == "NewBrand" and r.storage == "8/256GB" and r.price == 3_200_000 for r in res.rows)
     assert len(res.errors) == 1
+
+
+# ---------------------------------------------------------------- AI provayder tanlash
+def test_ai_provider_selection():
+    from app.config import Config
+
+    assert Config(bot_token="x").ai_provider == ""
+    assert Config(bot_token="x", gemini_api_key="g").ai_provider == "gemini"
+    assert Config(bot_token="x", anthropic_api_key="a").ai_provider == "anthropic"
+    both = dict(bot_token="x", gemini_api_key="g", anthropic_api_key="a")
+    assert Config(**both).ai_provider == "gemini"
+    assert Config(**both, ai_provider_raw="anthropic").ai_provider == "anthropic"
+    assert Config(bot_token="x", anthropic_api_key="a", ai_provider_raw="gemini").ai_provider == "anthropic"

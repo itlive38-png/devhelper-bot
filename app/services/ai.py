@@ -42,29 +42,126 @@ class AIAnswer:
     output_tokens: int
 
 
+TRUNCATED_NOTE = "\n\n…(javob uzun bo'lgani uchun qisqartirildi. \"Davom et\" deb yozing)"
+EMPTY_ANSWER = "Javob bo'sh qaytdi, savolni boshqacha yozib ko'ring."
+
+
 class AIService:
+    """Ikki provayderni qo'llab-quvvatlaydi: Google Gemini (AI Studio) va Anthropic Claude."""
+
     def __init__(self, config: Config) -> None:
         self.config = config
+        self.provider = config.ai_provider
         self._client = None
-        if config.ai_available:
+        if self.provider == "gemini":
+            try:
+                from google import genai
+
+                self._client = genai.Client(api_key=config.gemini_api_key)
+            except ImportError:
+                log.error("google-genai kutubxonasi o'rnatilmagan: pip install google-genai")
+        elif self.provider == "anthropic":
             try:
                 from anthropic import AsyncAnthropic
 
                 self._client = AsyncAnthropic(api_key=config.anthropic_api_key, max_retries=2, timeout=90)
             except ImportError:
                 log.error("anthropic kutubxonasi o'rnatilmagan: pip install anthropic")
+        if self._client:
+            log.info("AI provayder: %s, model: %s", self.provider, self.model)
 
     @property
     def available(self) -> bool:
         return self._client is not None
 
+    @property
+    def model(self) -> str:
+        return self.config.gemini_model if self.provider == "gemini" else self.config.ai_model
+
     async def ask(self, question: str, history: list[dict] | None = None) -> AIAnswer:
         if not self._client:
             raise AIError("AI xizmati sozlanmagan.")
+        history = history or []
+        if self.provider == "gemini":
+            return await self._ask_gemini(question, history)
+        return await self._ask_anthropic(question, history)
 
+    # ------------------------------------------------------------------ Gemini
+    async def _ask_gemini(self, question: str, history: list[dict]) -> AIAnswer:
+        from google.genai import errors, types
+
+        contents = [
+            types.Content(role="model" if m["role"] == "assistant" else "user", parts=[types.Part(text=m["content"])])
+            for m in history
+        ]
+        contents.append(types.Content(role="user", parts=[types.Part(text=question)]))
+
+        # Flash modellar avval "o'ylaydi"; bu ham chiqish tokenlariga kiradi, shuning uchun zaxira qo'shamiz
+        base_cfg = {
+            "system_instruction": SYSTEM_PROMPT,
+            "max_output_tokens": self.config.ai_max_tokens + 4000,
+        }
+        try:
+            thinking = types.ThinkingConfig(thinking_level="low")
+        except Exception:  # eski SDK yoki model qo'llamasa
+            thinking = None
+
+        async def call(with_thinking: bool):
+            cfg = dict(base_cfg)
+            if with_thinking and thinking is not None:
+                cfg["thinking_config"] = thinking
+            return await self._client.aio.models.generate_content(
+                model=self.config.gemini_model,
+                contents=contents,
+                config=types.GenerateContentConfig(**cfg),
+            )
+
+        try:
+            try:
+                resp = await call(with_thinking=True)
+            except errors.ClientError as exc:
+                if exc.code == 400 and "think" in str(exc).lower():
+                    resp = await call(with_thinking=False)  # model thinking_level ni qo'llamaydi
+                else:
+                    raise
+        except errors.APIError as exc:
+            code = getattr(exc, "code", 0) or 0
+            log.error("Gemini API xatosi %s: %s", code, exc)
+            text = str(exc).lower()
+            if code == 429:
+                raise AIError("Hozir so'rovlar juda ko'p. Bir daqiqadan keyin qayta urinib ko'ring.") from exc
+            if code in (401, 403) or "api key" in text or "api_key" in text:
+                raise AIError("AI sozlamalarida muammo bor. Admin xabardor qilindi.", admin_alert=True) from exc
+            if code == 404:
+                raise AIError("AI modeli topilmadi. Admin xabardor qilindi.", admin_alert=True) from exc
+            raise AIError("AI javob bera olmadi. Keyinroq urinib ko'ring.") from exc
+        except Exception as exc:
+            log.warning("Gemini ulanish xatosi: %s", exc)
+            raise AIError("AI serveriga ulanib bo'lmadi. Birozdan keyin urinib ko'ring.") from exc
+
+        try:
+            text = (resp.text or "").strip()
+        except Exception:  # javob xavfsizlik filtri tomonidan to'silgan bo'lishi mumkin
+            text = ""
+        finish = ""
+        if getattr(resp, "candidates", None):
+            finish = str(getattr(resp.candidates[0], "finish_reason", "") or "")
+        if "MAX_TOKENS" in finish and text:
+            text += TRUNCATED_NOTE
+        if not text and "SAFETY" in finish:
+            text = "Bu savolga javob bera olmayman. Iltimos, dasturlash bo'yicha savol bering."
+        usage = getattr(resp, "usage_metadata", None)
+        return AIAnswer(
+            text=text or EMPTY_ANSWER,
+            input_tokens=getattr(usage, "prompt_token_count", 0) or 0,
+            output_tokens=getattr(usage, "candidates_token_count", 0) or 0,
+        )
+
+    # ------------------------------------------------------------------ Claude
+    async def _ask_anthropic(self, question: str, history: list[dict]) -> AIAnswer:
         from anthropic import APIConnectionError, APIStatusError, RateLimitError
 
-        messages = [{"role": m["role"], "content": m["content"]} for m in (history or [])]
+        messages = [{"role": m["role"], "content": m["content"]} for m in history]
         messages.append({"role": "user", "content": question})
 
         try:
@@ -90,9 +187,9 @@ class AIService:
 
         text = "".join(block.text for block in resp.content if getattr(block, "type", "") == "text").strip()
         if resp.stop_reason == "max_tokens":
-            text += "\n\n…(javob uzun bo'lgani uchun qisqartirildi. \"Davom et\" deb yozing)"
+            text += TRUNCATED_NOTE
         return AIAnswer(
-            text=text or "Javob bo'sh qaytdi, savolni boshqacha yozib ko'ring.",
+            text=text or EMPTY_ANSWER,
             input_tokens=resp.usage.input_tokens,
             output_tokens=resp.usage.output_tokens,
         )

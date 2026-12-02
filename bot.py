@@ -109,7 +109,7 @@ async def main() -> None:
 
     ai = AIService(config)
     if not ai.available:
-        log.warning("ANTHROPIC_API_KEY berilmagan — AI yordamchi o'chiq ishlaydi")
+        log.warning("AI kaliti (GEMINI_API_KEY yoki ANTHROPIC_API_KEY) berilmagan — AI yordamchi o'chiq ishlaydi")
 
     bot = Bot(
         config.bot_token,

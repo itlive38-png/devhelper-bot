@@ -10,7 +10,7 @@ Bot Python va **aiogram 3** kutubxonasida yozilgan. Barcha ma'lumotlar SQLite ba
 | Bo'lim | Nima qiladi |
 |---|---|
 | 📚 **Dasturlash tillari** | 14 ta til: Python, JavaScript, TypeScript, Java, C#, C++, Go, PHP, Kotlin, Swift, Rust, Dart/Flutter, SQL, HTML/CSS. Har bir til uchun 5 ta bo'lim bor: til haqida, nima qila oladi, kod misollari, yo'l xaritasi, manbalar. Qo'shimcha ravishda maslahatlar va testlar |
-| 🤖 **AI yordamchi** | Claude orqali dasturlash bo'yicha savol-javob. Bot suhbatni eslab qoladi va kunlik limit qo'yilgan |
+| 🤖 **AI yordamchi** | Google Gemini yoki Claude orqali dasturlash bo'yicha savol-javob. Bot suhbatni eslab qoladi va kunlik limit qo'yilgan |
 | 📱 **Telefon narxi** | Brend → model → xotira → holat → batareya → komplekt → ta'mir. Natijada so'm va dollarda taxminiy narx oralig'i chiqadi |
 | 📝 **Test** | Telegram'ning quiz so'rovnomalari, ball to'plash va reyting |
 | 💡 **Kunning maslahati** | Har kuni yangi maslahat |
@@ -36,11 +36,14 @@ Bot Python va **aiogram 3** kutubxonasida yozilgan. Barcha ma'lumotlar SQLite ba
 3. **@userinfobot** ga yozib, o'z Telegram **ID** raqamingizni bilib oling.
 
 ### 2. AI kaliti (ixtiyoriy)
-1. https://console.anthropic.com saytida ro'yxatdan o'ting.
-2. **Billing** bo'limida balans to'ldiring.
-3. **API Keys** bo'limida kalit yarating.
+**Google Gemini (tavsiya, bepul tarifi bor):**
+1. https://aistudio.google.com/apikey sahifasiga Google hisobingiz bilan kiring.
+2. **Create API key** tugmasini bosing va kalitni nusxalang.
+3. Uni `GEMINI_API_KEY` ga yozing.
 
-> Kalit bermasangiz ham bot ishlaydi, faqat AI bo'limi o'chiq turadi.
+**Yoki Anthropic Claude:** https://platform.claude.com/settings/keys dan kalit oling (balans to'ldirish kerak) va `ANTHROPIC_API_KEY` ga yozing.
+
+> Kalit bermasangiz ham bot ishlaydi, faqat AI bo'limi o'chiq turadi. Ikkala kalit ham bo'lsa, standart bo'yicha Gemini ishlatiladi (`AI_PROVIDER` bilan o'zgartiriladi).
 
 ### 3. Sozlash
 ```bash
@@ -50,7 +53,7 @@ cp .env.example .env
 ```
 BOT_TOKEN=BotFather bergan token
 ADMIN_IDS=sizning ID raqamingiz
-ANTHROPIC_API_KEY=sk-ant-...      # ixtiyoriy
+GEMINI_API_KEY=AIza...            # ixtiyoriy (yoki ANTHROPIC_API_KEY)
 ```
 
 ### 4. Ishga tushirish
@@ -139,7 +142,7 @@ Baza `./data` papkasida saqlanadi va konteyner qayta yaratilganda ham o'chmaydi.
 ### Variant C — Railway.app
 1. Railway'da yangi loyiha yarating va shu GitHub repozitoriyini ulang. Bot `Dockerfile` va `railway.json` asosida avtomatik quriladi.
 2. Xizmatga **Volume** ulang. Mount path `/data` bo'lsin.
-3. **Variables** bo'limida `BOT_TOKEN`, `ADMIN_IDS`, `ANTHROPIC_API_KEY` ni yozing va `DB_PATH=/data/bot.db` qo'shing.
+3. **Variables** bo'limida `BOT_TOKEN`, `ADMIN_IDS`, `GEMINI_API_KEY` ni yozing va `DB_PATH=/data/bot.db` qo'shing.
 
 Railway serveri uxlamaydi, shuning uchun bot polling rejimida ishlaydi.
 

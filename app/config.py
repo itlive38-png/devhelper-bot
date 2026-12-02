@@ -31,6 +31,10 @@ class Config:
     ai_max_tokens: int = 1500
     ai_history_size: int = 6  # nechta oldingi xabar eslab qolinadi
 
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-flash-latest"
+    ai_provider_raw: str = "auto"  # auto | gemini | anthropic
+
     log_level: str = "INFO"
 
     # Webhook rejimi: manzil berilsa (Render buni RENDER_EXTERNAL_URL orqali o'zi beradi)
@@ -38,8 +42,22 @@ class Config:
     port: int = 8080
 
     @property
+    def ai_provider(self) -> str:
+        """Qaysi AI ishlatiladi. auto: Gemini kaliti bo'lsa Gemini, aks holda Claude."""
+        raw = self.ai_provider_raw.lower()
+        if raw == "gemini" and self.gemini_api_key:
+            return "gemini"
+        if raw == "anthropic" and self.anthropic_api_key:
+            return "anthropic"
+        if self.gemini_api_key:
+            return "gemini"
+        if self.anthropic_api_key:
+            return "anthropic"
+        return ""
+
+    @property
     def ai_available(self) -> bool:
-        return bool(self.anthropic_api_key)
+        return bool(self.ai_provider)
 
     @property
     def webhook_secret(self) -> str:
@@ -61,6 +79,9 @@ def load_config() -> Config:
         ai_model=os.getenv("AI_MODEL", "claude-haiku-5-5").strip(),
         ai_max_tokens=int(os.getenv("AI_MAX_TOKENS", "1500")),
         ai_history_size=int(os.getenv("AI_HISTORY_SIZE", "6")),
+        gemini_api_key=(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-latest").strip(),
+        ai_provider_raw=os.getenv("AI_PROVIDER", "auto").strip(),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         webhook_base=(os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip(),
         port=int(os.getenv("PORT", "8080")),
