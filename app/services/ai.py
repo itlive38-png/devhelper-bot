@@ -42,6 +42,9 @@ class AIAnswer:
     output_tokens: int
 
 
+# Asosiy model topilmasa (404) navbat bilan sinab ko'riladigan modellar
+GEMINI_FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]
+
 TRUNCATED_NOTE = "\n\n…(javob uzun bo'lgani uchun qisqartirildi. \"Davom et\" deb yozing)"
 EMPTY_ANSWER = "Javob bo'sh qaytdi, savolni boshqacha yozib ko'ring."
 
@@ -53,11 +56,20 @@ class AIService:
         self.config = config
         self.provider = config.ai_provider
         self._client = None
+        self._gemini_models: list[str] = []
         if self.provider == "gemini":
             try:
                 from google import genai
+                from google.genai import types
 
-                self._client = genai.Client(api_key=config.gemini_api_key)
+                # SDK 3.x standart bo'yicha v1 ishlatadi; "-latest" nomlari faqat v1beta da bor
+                self._client = genai.Client(
+                    api_key=config.gemini_api_key,
+                    http_options=types.HttpOptions(api_version="v1beta"),
+                )
+                self._gemini_models = [config.gemini_model] + [
+                    m for m in GEMINI_FALLBACK_MODELS if m != config.gemini_model
+                ]
             except ImportError:
                 log.error("google-genai kutubxonasi o'rnatilmagan: pip install google-genai")
         elif self.provider == "anthropic":
@@ -76,7 +88,9 @@ class AIService:
 
     @property
     def model(self) -> str:
-        return self.config.gemini_model if self.provider == "gemini" else self.config.ai_model
+        if self.provider == "gemini":
+            return self._gemini_models[0] if self._gemini_models else self.config.gemini_model
+        return self.config.ai_model
 
     async def ask(self, question: str, history: list[dict] | None = None) -> AIAnswer:
         if not self._client:
@@ -106,24 +120,40 @@ class AIService:
         except Exception:  # eski SDK yoki model qo'llamasa
             thinking = None
 
-        async def call(with_thinking: bool):
+        async def call(model: str, with_thinking: bool):
             cfg = dict(base_cfg)
             if with_thinking and thinking is not None:
                 cfg["thinking_config"] = thinking
             return await self._client.aio.models.generate_content(
-                model=self.config.gemini_model,
+                model=model,
                 contents=contents,
                 config=types.GenerateContentConfig(**cfg),
             )
 
-        try:
+        async def call_model(model: str):
             try:
-                resp = await call(with_thinking=True)
+                return await call(model, with_thinking=True)
             except errors.APIError as exc:
                 if getattr(exc, "code", 0) == 400 and "think" in str(exc).lower():
-                    resp = await call(with_thinking=False)  # model thinking_level ni qo'llamaydi
-                else:
+                    return await call(model, with_thinking=False)  # model thinking_level ni qo'llamaydi
+                raise
+
+        try:
+            resp = None
+            for i, model in enumerate(list(self._gemini_models)):
+                try:
+                    resp = await call_model(model)
+                except errors.APIError as exc:
+                    is_last = i == len(self._gemini_models) - 1
+                    if getattr(exc, "code", 0) == 404 and not is_last:
+                        log.warning("Gemini modeli topilmadi: %s, keyingisi sinab ko'riladi", model)
+                        continue
                     raise
+                if i > 0:  # ishlagan modelni birinchi o'ringa qo'yamiz
+                    self._gemini_models.remove(model)
+                    self._gemini_models.insert(0, model)
+                    log.info("Gemini modeli almashtirildi: %s", model)
+                break
         except errors.APIError as exc:
             code = getattr(exc, "code", 0) or 0
             log.error("Gemini API xatosi %s: %s", code, exc)
