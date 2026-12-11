@@ -1,6 +1,7 @@
 """Claude API bilan ishlash xizmati."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -43,7 +44,16 @@ class AIAnswer:
 
 
 # Asosiy model topilmasa (404) navbat bilan sinab ko'riladigan modellar
-GEMINI_FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]
+GEMINI_FALLBACK_MODELS = [
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+]
+# Shu kodlarda keyingi modelga o'tiladi: topilmadi / limit tugadi / server band yoki xato
+GEMINI_SWITCH_CODES = {404, 429, 500, 502, 503, 504}
+GEMINI_RETRY_CODES = {500, 502, 503, 504}
 
 TRUNCATED_NOTE = "\n\n…(javob uzun bo'lgani uchun qisqartirildi. \"Davom et\" deb yozing)"
 EMPTY_ANSWER = "Javob bo'sh qaytdi, savolni boshqacha yozib ko'ring."
@@ -138,21 +148,34 @@ class AIService:
                     return await call(model, with_thinking=False)  # model thinking_level ni qo'llamaydi
                 raise
 
+        async def call_with_retry(model: str):
+            """Server band bo'lsa (503) bir marta qisqa pauzadan keyin qayta uriniladi."""
+            try:
+                return await call_model(model)
+            except errors.APIError as exc:
+                if getattr(exc, "code", 0) not in GEMINI_RETRY_CODES:
+                    raise
+                log.warning("Gemini %s band (%s), 2 soniyadan keyin qayta urinish", model, exc.code)
+                await asyncio.sleep(2)
+                return await call_model(model)
+
         try:
             resp = None
-            for i, model in enumerate(list(self._gemini_models)):
+            models = list(self._gemini_models)
+            for i, model in enumerate(models):
                 try:
-                    resp = await call_model(model)
+                    # qisqa pauza bilan qayta urinish faqat asosiy modelda, qolganlari darhol sinaladi
+                    resp = await (call_with_retry(model) if i == 0 else call_model(model))
                 except errors.APIError as exc:
-                    is_last = i == len(self._gemini_models) - 1
-                    if getattr(exc, "code", 0) == 404 and not is_last:
-                        log.warning("Gemini modeli topilmadi: %s, keyingisi sinab ko'riladi", model)
+                    code = getattr(exc, "code", 0)
+                    if code in GEMINI_SWITCH_CODES and i < len(models) - 1:
+                        log.warning("Gemini %s ishlamadi (%s), keyingi model sinab ko'riladi", model, code)
+                        if code == 404:  # mavjud bo'lmagan modelni boshqa sinamaymiz
+                            self._gemini_models.remove(model)
                         continue
                     raise
-                if i > 0:  # ishlagan modelni birinchi o'ringa qo'yamiz
-                    self._gemini_models.remove(model)
-                    self._gemini_models.insert(0, model)
-                    log.info("Gemini modeli almashtirildi: %s", model)
+                if i > 0:
+                    log.info("Javob zaxira model orqali olindi: %s", model)
                 break
         except errors.APIError as exc:
             code = getattr(exc, "code", 0) or 0
@@ -160,6 +183,8 @@ class AIService:
             text = str(exc).lower()
             if code == 429:
                 raise AIError("Hozir so'rovlar juda ko'p. Bir daqiqadan keyin qayta urinib ko'ring.") from exc
+            if code in GEMINI_RETRY_CODES:
+                raise AIError("Google AI serverlari hozir band. Bir-ikki daqiqadan keyin qayta urinib ko'ring.") from exc
             if code in (401, 403) or "api key" in text or "api_key" in text:
                 raise AIError("AI sozlamalarida muammo bor. Admin xabardor qilindi.", admin_alert=True) from exc
             if code == 404:
