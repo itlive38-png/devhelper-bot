@@ -108,7 +108,7 @@ async def ai_question(message: Message, bot: Bot, repos: Repos, ai: AIService, c
     except AIError as exc:
         await message.answer(f"⚠️ {exc}")
         if exc.admin_alert:
-            asyncio.create_task(_alert_admins(bot, config, repos, f"AI xatosi: {exc}"))
+            asyncio.create_task(_alert_admins(bot, config, repos, f"AI xatosi: {exc.details}"))
         return
     except Exception:
         log.exception("AI kutilmagan xato")

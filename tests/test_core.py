@@ -185,3 +185,13 @@ def test_placeholder_values_are_ignored(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "BU_YERGA_KIRITING")
     with pytest.raises(RuntimeError):
         load_config()
+
+
+def test_ai_provider_order():
+    from app.config import Config
+
+    cfg = Config(bot_token="x", gemini_api_key="g", groq_api_key="q", openrouter_api_key="o", anthropic_api_key="a")
+    assert cfg.ai_providers == ["gemini", "groq", "openrouter", "anthropic"]
+    cfg = Config(bot_token="x", gemini_api_key="g", groq_api_key="q", ai_provider_raw="groq")
+    assert cfg.ai_providers == ["groq", "gemini"]
+    assert Config(bot_token="x", openrouter_api_key="o").ai_provider == "openrouter"

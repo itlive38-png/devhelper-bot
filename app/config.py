@@ -42,7 +42,11 @@ class Config:
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-flash-latest"
-    ai_provider_raw: str = "auto"  # auto | gemini | anthropic
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openrouter/free"
+    ai_provider_raw: str = "auto"  # auto | gemini | groq | openrouter | anthropic (birinchi bo'ladigani)
 
     log_level: str = "INFO"
 
@@ -51,22 +55,29 @@ class Config:
     port: int = 8080
 
     @property
+    def ai_providers(self) -> list[str]:
+        """Kaliti berilgan provayderlar navbati. AI_PROVIDER ko'rsatilsa, u birinchi bo'ladi."""
+        keys = {
+            "gemini": self.gemini_api_key,
+            "groq": self.groq_api_key,
+            "openrouter": self.openrouter_api_key,
+            "anthropic": self.anthropic_api_key,
+        }
+        order = [name for name in keys if keys[name]]
+        preferred = self.ai_provider_raw.lower()
+        if preferred in order:
+            order.remove(preferred)
+            order.insert(0, preferred)
+        return order
+
+    @property
     def ai_provider(self) -> str:
-        """Qaysi AI ishlatiladi. auto: Gemini kaliti bo'lsa Gemini, aks holda Claude."""
-        raw = self.ai_provider_raw.lower()
-        if raw == "gemini" and self.gemini_api_key:
-            return "gemini"
-        if raw == "anthropic" and self.anthropic_api_key:
-            return "anthropic"
-        if self.gemini_api_key:
-            return "gemini"
-        if self.anthropic_api_key:
-            return "anthropic"
-        return ""
+        """Asosiy (birinchi) AI provayder."""
+        return self.ai_providers[0] if self.ai_providers else ""
 
     @property
     def ai_available(self) -> bool:
-        return bool(self.ai_provider)
+        return bool(self.ai_providers)
 
     @property
     def webhook_secret(self) -> str:
@@ -93,6 +104,10 @@ def load_config() -> Config:
         ai_history_size=int(os.getenv("AI_HISTORY_SIZE", "6")),
         gemini_api_key=_env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY"),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-latest").strip(),
+        groq_api_key=_env("GROQ_API_KEY"),
+        groq_model=_env("GROQ_MODEL", "openai/gpt-oss-120b"),
+        openrouter_api_key=_env("OPENROUTER_API_KEY"),
+        openrouter_model=_env("OPENROUTER_MODEL", "openrouter/free"),
         ai_provider_raw=os.getenv("AI_PROVIDER", "auto").strip(),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         webhook_base=(os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip(),

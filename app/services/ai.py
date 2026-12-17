@@ -1,8 +1,15 @@
-"""Claude API bilan ishlash xizmati."""
+"""AI yordamchi xizmati.
+
+Bir nechta provayderni qo'llab-quvvatlaydi va ularni navbat bilan sinaydi:
+Google Gemini -> Groq -> OpenRouter -> Anthropic Claude (qaysilarining kaliti berilgan bo'lsa).
+Bittasi band bo'lsa yoki limiti tugasa, avtomatik keyingisiga o'tiladi.
+"""
 from __future__ import annotations
 
 import asyncio
 import logging
+
+import aiohttp
 from dataclasses import dataclass
 
 from app.config import Config
@@ -31,9 +38,10 @@ muloyimlik bilan bu bot dasturlash uchun ekanini ayt.
 class AIError(Exception):
     """Foydalanuvchiga ko'rsatiladigan xato. admin_alert=True bo'lsa adminga ham xabar beriladi."""
 
-    def __init__(self, message: str, admin_alert: bool = False) -> None:
+    def __init__(self, message: str, admin_alert: bool = False, details: str = "") -> None:
         super().__init__(message)
         self.admin_alert = admin_alert
+        self.details = details or message
 
 
 @dataclass
@@ -42,6 +50,9 @@ class AIAnswer:
     input_tokens: int
     output_tokens: int
 
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # Asosiy model topilmasa (404) navbat bilan sinab ko'riladigan modellar
 GEMINI_FALLBACK_MODELS = [
@@ -60,55 +71,134 @@ EMPTY_ANSWER = "Javob bo'sh qaytdi, savolni boshqacha yozib ko'ring."
 
 
 class AIService:
-    """Ikki provayderni qo'llab-quvvatlaydi: Google Gemini (AI Studio) va Anthropic Claude."""
+    """AI provayderlarini boshqaradi va zaxira tartibida chaqiradi."""
 
     def __init__(self, config: Config) -> None:
         self.config = config
-        self.provider = config.ai_provider
-        self._client = None
+        self._gemini = None
+        self._anthropic = None
         self._gemini_models: list[str] = []
-        if self.provider == "gemini":
-            try:
-                from google import genai
-                from google.genai import types
+        self.providers: list[str] = []
 
-                # SDK 3.x standart bo'yicha v1 ishlatadi; "-latest" nomlari faqat v1beta da bor
-                self._client = genai.Client(
-                    api_key=config.gemini_api_key,
-                    http_options=types.HttpOptions(api_version="v1beta"),
-                )
-                self._gemini_models = [config.gemini_model] + [
-                    m for m in GEMINI_FALLBACK_MODELS if m != config.gemini_model
-                ]
-            except ImportError:
-                log.error("google-genai kutubxonasi o'rnatilmagan: pip install google-genai")
-        elif self.provider == "anthropic":
-            try:
-                from anthropic import AsyncAnthropic
+        for name in config.ai_providers:
+            if name == "gemini":
+                try:
+                    from google import genai
+                    from google.genai import types
 
-                self._client = AsyncAnthropic(api_key=config.anthropic_api_key, max_retries=2, timeout=90)
-            except ImportError:
-                log.error("anthropic kutubxonasi o'rnatilmagan: pip install anthropic")
-        if self._client:
-            log.info("AI provayder: %s, model: %s", self.provider, self.model)
+                    # SDK 3.x standart bo'yicha v1 ishlatadi; "-latest" nomlari faqat v1beta da bor
+                    self._gemini = genai.Client(
+                        api_key=config.gemini_api_key,
+                        http_options=types.HttpOptions(api_version="v1beta"),
+                    )
+                    self._gemini_models = [config.gemini_model] + [
+                        m for m in GEMINI_FALLBACK_MODELS if m != config.gemini_model
+                    ]
+                except ImportError:
+                    log.error("google-genai kutubxonasi o'rnatilmagan: pip install google-genai")
+                    continue
+            elif name == "anthropic":
+                try:
+                    from anthropic import AsyncAnthropic
+
+                    self._anthropic = AsyncAnthropic(api_key=config.anthropic_api_key, max_retries=2, timeout=90)
+                except ImportError:
+                    log.error("anthropic kutubxonasi o'rnatilmagan: pip install anthropic")
+                    continue
+            self.providers.append(name)
+
+        if self.providers:
+            log.info("AI provayderlar (navbat bilan): %s", " -> ".join(self.providers))
 
     @property
     def available(self) -> bool:
-        return self._client is not None
+        return bool(self.providers)
 
     @property
-    def model(self) -> str:
-        if self.provider == "gemini":
-            return self._gemini_models[0] if self._gemini_models else self.config.gemini_model
-        return self.config.ai_model
+    def provider(self) -> str:
+        return self.providers[0] if self.providers else ""
 
     async def ask(self, question: str, history: list[dict] | None = None) -> AIAnswer:
-        if not self._client:
+        if not self.providers:
             raise AIError("AI xizmati sozlanmagan.")
         history = history or []
-        if self.provider == "gemini":
-            return await self._ask_gemini(question, history)
-        return await self._ask_anthropic(question, history)
+        errors_seen: list[AIError] = []
+        for name in self.providers:
+            try:
+                if name == "gemini":
+                    answer = await self._ask_gemini(question, history)
+                elif name == "anthropic":
+                    answer = await self._ask_anthropic(question, history)
+                elif name == "groq":
+                    answer = await self._ask_openai_compat(
+                        "Groq", GROQ_URL, self.config.groq_api_key, self.config.groq_model, question, history
+                    )
+                else:  # openrouter
+                    answer = await self._ask_openai_compat(
+                        "OpenRouter", OPENROUTER_URL, self.config.openrouter_api_key,
+                        self.config.openrouter_model, question, history,
+                    )
+            except AIError as exc:
+                exc.details = f"{name}: {exc}"
+                errors_seen.append(exc)
+                if len(errors_seen) < len(self.providers):
+                    log.warning("AI provayder %s ishlamadi (%s), keyingisiga o'tiladi", name, exc)
+                continue
+            if errors_seen:
+                log.info("Javob zaxira provayder orqali olindi: %s", name)
+            return answer
+
+        # Hammasi ishlamadi: oxirgi xato, lekin admin ogohlantirishi saqlanadi
+        last = errors_seen[-1]
+        raise AIError(
+            str(last),
+            admin_alert=any(e.admin_alert for e in errors_seen),
+            details="; ".join(e.details for e in errors_seen),
+        )
+
+    # ------------------------------------------------------------------ Groq / OpenRouter
+    async def _ask_openai_compat(
+        self, label: str, url: str, api_key: str, model: str, question: str, history: list[dict]
+    ) -> AIAnswer:
+        """OpenAI bilan mos API (Groq, OpenRouter) orqali so'rov."""
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages += [{"role": m["role"], "content": m["content"]} for m in history]
+        messages.append({"role": "user", "content": question})
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        if label == "OpenRouter":
+            headers["X-Title"] = "DevHelper Telegram Bot"
+        payload = {"model": model, "messages": messages, "max_tokens": self.config.ai_max_tokens + 2000}
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
+                async with session.post(url, json=payload, headers=headers) as resp:
+                    status = resp.status
+                    data = await resp.json(content_type=None)
+        except Exception as exc:
+            log.warning("%s ulanish xatosi: %s", label, exc)
+            raise AIError("AI serveriga ulanib bo'lmadi. Birozdan keyin urinib ko'ring.") from exc
+
+        if status != 200 or not isinstance(data, dict) or "choices" not in data:
+            detail = data.get("error") if isinstance(data, dict) else data
+            log.error("%s API xatosi %s: %s", label, status, detail)
+            if status in (401, 403):
+                raise AIError("AI sozlamalarida muammo bor. Admin xabardor qilindi.", admin_alert=True)
+            if status == 429:
+                raise AIError("Hozir so'rovlar juda ko'p. Bir daqiqadan keyin qayta urinib ko'ring.")
+            if status in (500, 502, 503, 504):
+                raise AIError("AI serverlari hozir band. Bir-ikki daqiqadan keyin qayta urinib ko'ring.")
+            raise AIError("AI javob bera olmadi. Keyinroq urinib ko'ring.")
+
+        choice = (data.get("choices") or [{}])[0]
+        text = ((choice.get("message") or {}).get("content") or "").strip()
+        if choice.get("finish_reason") == "length" and text:
+            text += TRUNCATED_NOTE
+        usage = data.get("usage") or {}
+        return AIAnswer(
+            text=text or EMPTY_ANSWER,
+            input_tokens=int(usage.get("prompt_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or 0),
+        )
 
     # ------------------------------------------------------------------ Gemini
     async def _ask_gemini(self, question: str, history: list[dict]) -> AIAnswer:
@@ -134,7 +224,7 @@ class AIService:
             cfg = dict(base_cfg)
             if with_thinking and thinking is not None:
                 cfg["thinking_config"] = thinking
-            return await self._client.aio.models.generate_content(
+            return await self._gemini.aio.models.generate_content(
                 model=model,
                 contents=contents,
                 config=types.GenerateContentConfig(**cfg),
@@ -220,7 +310,7 @@ class AIService:
         messages.append({"role": "user", "content": question})
 
         try:
-            resp = await self._client.messages.create(
+            resp = await self._anthropic.messages.create(
                 model=self.config.ai_model,
                 max_tokens=self.config.ai_max_tokens,
                 system=SYSTEM_PROMPT,

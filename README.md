@@ -41,6 +41,12 @@ Bot Python va **aiogram 3** kutubxonasida yozilgan. Barcha ma'lumotlar SQLite ba
 2. **Create API key** tugmasini bosing va kalitni nusxalang.
 3. Uni `GEMINI_API_KEY` ga yozing.
 
+**Qo'shimcha bepul zaxiralar (karta kerak emas):**
+- **Groq:** https://console.groq.com/keys → kalitni `GROQ_API_KEY` ga yozing
+- **OpenRouter:** https://openrouter.ai/settings/keys → kalitni `OPENROUTER_API_KEY` ga yozing
+
+Bir nechta kalit berilsa, bot ularni navbat bilan ishlatadi: Gemini → Groq → OpenRouter → Claude. Bittasi band bo'lsa yoki limiti tugasa, avtomatik keyingisiga o'tadi.
+
 **Yoki Anthropic Claude:** https://platform.claude.com/settings/keys dan kalit oling (balans to'ldirish kerak) va `ANTHROPIC_API_KEY` ga yozing.
 
 > Kalit bermasangiz ham bot ishlaydi, faqat AI bo'limi o'chiq turadi. Ikkala kalit ham bo'lsa, standart bo'yicha Gemini ishlatiladi (`AI_PROVIDER` bilan o'zgartiriladi).
