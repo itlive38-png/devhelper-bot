@@ -92,7 +92,18 @@ async def run_webhook(bot: Bot, dp: Dispatcher, config: Config) -> None:
         await runner.cleanup()
 
 
+def is_paused() -> bool:
+    """BOT_PAUSED=1 bo'lsa bot ishga tushmaydi (vaqtincha to'xtatish uchun)."""
+    import os
+
+    return os.getenv("BOT_PAUSED", "").strip().lower() in {"1", "true", "yes", "ha"}
+
+
 async def main() -> None:
+    if is_paused():
+        logging.basicConfig(level="INFO", stream=sys.stdout)
+        log.warning("Bot to'xtatilgan (BOT_PAUSED=1). Qayta yoqish uchun BOT_PAUSED=0 qiling.")
+        return
     config = load_config()
     logging.basicConfig(
         level=config.log_level,
